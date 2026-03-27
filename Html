@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مصنع فيديوهات القرآن</title>
+    <script src="https://unpkg.com/coi-serviceworker"></script>
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
+    <style>
+        body { font-family: 'Arial', sans-serif; background-color: #121212; color: #fff; padding: 20px; }
+        .container { background: #1e1e1e; padding: 20px; border-radius: 10px; max-width: 400px; margin: auto; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; color: #ccc; }
+        input, select, button { width: 100%; margin-bottom: 15px; padding: 12px; border-radius: 5px; border: none; box-sizing: border-box; font-size: 15px; }
+        input, select { background: #333; color: #fff; outline: none; }
+        select:focus, input:focus { border: 1px solid #00adb5; }
+        button { background: #00adb5; color: #fff; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        button:hover { background: #008c93; }
+        #status { margin-top: 15px; font-weight: bold; color: #00adb5; text-align: center; line-height: 1.5; }
+        #downloadLink { display: none; background: #28a745; text-align: center; text-decoration: none; padding: 12px; border-radius: 5px; color: white; margin-top: 15px; font-weight: bold; display: block; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h2 style="text-align: center;">أداة صناعة الفيديوهات 🎬</h2>
+        
+        <label>السورة:</label>
+        <select id="surahSelect"></select>
+
+        <label>الآية:</label>
+        <select id="ayahSelect"></select>
+
+        <label>القارئ:</label>
+        <select id="reciterSelect">
+            <option value="7">مشاري راشد العفاسي</option>
+            <option value="2">عبد الباسط عبد الصمد</option>
+            <option value="4">محمود خليل الحصري</option>
+            <option value="3">عبد الرحمن السديس</option>
+            <option value="11">ياسر الدوسري</option>
+            <option value="10">سعود الشريم</option>
+        </select>
+
+        <label>خلفية الفيديو (MP4):</label>
+        <input type="file" id="bgFile" accept="video/mp4">
+
+        <label>ملف الخط العربي (TTF):</label>
+        <input type="file" id="fontFile" accept=".ttf">
+
+        <button id="buildVideoBtn">🚀 ابدأ صناعة الفيديو الآن</button>
+        
+        <div id="status"></div>
+        <a id="downloadLink" style="display: none;">📥 تحميل الفيديو النهائي</a>
+    </div>
+
+    <script>
+        // العقل المدبر جوه نفس الملف
+        const { createFFmpeg, fetchFile } = FFmpeg;
+        const ffmpeg = createFFmpeg({ log: true });
+
+        window.addEventListener('DOMContentLoaded', async () => {
+            const surahSelect = document.getElementById('surahSelect');
+            const ayahSelect = document.getElementById('ayahSelect');
+
+            try {
+                const res = await fetch('https://api.quran.com/api/v4/chapters');
+                const data = await res.json();
+
+                data.chapters.forEach(chapter => {
+                    const option = document.createElement('option');
+                    option.value = chapter.id;
+                    option.dataset.versesCount = chapter.verses_count;
+                    option.textContent = `${chapter.id}. سورة ${chapter.name_arabic}`;
+                    surahSelect.appendChild(option);
+                });
+
+                surahSelect.addEventListener('change', () => {
+                    ayahSelect.innerHTML = '';
+                    const selectedOption = surahSelect.options[surahSelect.selectedIndex];
+                    const versesCount = parseInt(selectedOption.dataset.versesCount);
+
+                    for (let i = 1; i <= versesCount; i++) {
+                        const option = document.createElement('option');
+                        option.value = i;
+                        option.textContent = `الآية رقم ${i}`;
+                        ayahSelect.appendChild(option);
+                    }
+                });
+
+                surahSelect.value = 112; 
+                surahSelect.dispatchEvent(new Event('change'));
+
+            } catch (error) {
+                console.error("مشكلة في جلب أسماء السور", error);
+            }
+        });
+
+        function formatTime(ms) {
+            if (!ms) return "0:00:00.00";
+            let h = Math.floor(ms / 3600000);
+            let m = Math.floor((ms % 3600000) / 60000);
+            let s = Math.floor((ms % 60000) / 1000);
+            let cs = Math.floor((ms % 1000) / 10);
+            return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}.${cs.toString().padStart(2, '0')}`;
+        }
+
+        function generateASS(wordsData) {
+            let assContent = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 1\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Alignment, MarginV\nStyle: Default,Arial,150,&H00FFFFFF,&H00000000,&H80000000,1,5,0\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
+            wordsData.forEach(word => {
+                if (word.start_time !== null && word.end_time !== null) {
+                    assContent += `Dialogue: 0,${formatTime(word.start_time)},${formatTime(word.end_time)},Default,,0,0,0,,${word.word_text}\n`;
+                }
+            });
+            return assContent;
+        }
+
+        document.getElementById('buildVideoBtn').addEventListener('click', async () => {
+            const surahId = document.getElementById('surahSelect').value;
+            const ayahId = document.getElementById('ayahSelect').value;
+            const reciterId = document.getElementById('reciterSelect').value;
+            const bgFile = document.getElementById('bgFile').files[0];
+            const fontFile = document.getElementById('fontFile').files[0];
+            const statusDiv = document.getElementById('status');
+            const downloadLink = document.getElementById('downloadLink');
+
+            if (!bgFile || !fontFile) {
+                statusDiv.innerText = "❌ أرجوك اختار فيديو الخلفية وملف الخط الأول!";
+                return;
+            }
+
+            statusDiv.innerText = "⏳ جاري سحب التلاوة للآية المحددة...";
+            downloadLink.style.display = 'none';
+
+            try {
+                const response = await fetch(`https://api.quran.com/api/v4/verses/by_key/${surahId}:${ayahId}?words=true&audio=${reciterId}`);
+                const data = await response.json();
+                const verse = data.verse;
+
+                let finalScriptData = [];
+                
+                let audioUrl = "";
+                if (verse.audio && verse.audio.url) {
+                    audioUrl = verse.audio.url.startsWith('http') ? verse.audio.url : `https://audio.qurancdn.com/${verse.audio.url}`;
+                }
+
+                if (!audioUrl) {
+                    statusDiv.innerText = "❌ التلاوة مش متوفرة للقارئ ده في الآية دي.";
+                    return;
+                }
+
+                verse.words.forEach(word => {
+                    if (word.char_type_name === "word") {
+                        finalScriptData.push({
+                            word_text: word.text_uthmani,
+                            start_time: word.audio ? word.audio.start : 0,
+                            end_time: word.audio ? word.audio.end : 0
+                        });
+                    }
+                });
+
+                const assContent = generateASS(finalScriptData);
+
+                statusDiv.innerText = "⚙️ جاري تشغيل محرك المونتاج...";
+                if (!ffmpeg.isLoaded()) await ffmpeg.load();
+
+                statusDiv.innerText = "🎬 جاري دمج الفيديو (هياخد شوية وقت، متقفلش الشاشة)...";
+
+                ffmpeg.FS('writeFile', 'background.mp4', await fetchFile(bgFile));
+                ffmpeg.FS('writeFile', 'font.ttf', await fetchFile(fontFile));
+                ffmpeg.FS('writeFile', 'audio.mp3', await fetchFile(audioUrl));
+                ffmpeg.FS('writeFile', 'subs.ass', new TextEncoder().encode(assContent));
+
+                await ffmpeg.run(
+                    '-i', 'background.mp4',
+                    '-i', 'audio.mp3',
+                    '-vf', 'ass=subs.ass:fontsdir=/',
+                    '-c:v', 'libx264', '-preset', 'ultrafast',
+                    '-c:a', 'aac', '-map', '0:v:0', '-map', '1:a:0',
+                    '-shortest', 'output.mp4'
+                );
+
+                const videoData = ffmpeg.FS('readFile', 'output.mp4');
+                const videoBlob = new Blob([videoData.buffer], { type: 'video/mp4' });
+                downloadLink.href = URL.createObjectURL(videoBlob);
+                downloadLink.download = `Ayah_${surahId}_${ayahId}.mp4`;
+                
+                statusDiv.innerText = "✅ الفيديو جاهز! حمله من الزرار اللي تحت.";
+                downloadLink.style.display = 'block';
+
+            } catch (error) {
+                statusDiv.innerText = "❌ الخطأ: " + error.message;
+                console.error(error);
+            }
+        });
+    </script>
+</body>
+</html>
